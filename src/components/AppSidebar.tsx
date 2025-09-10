@@ -170,7 +170,7 @@ const AppSidebar = () => {
             }`}
           >
             <p>Copyright © {new Date().getFullYear()}</p>
-            <p>Powered By Connect & Team</p>
+            <p>Powered By Shubham Mishra</p>
           </span>
         </SidebarFooter>
       </Sidebar>

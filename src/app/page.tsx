@@ -337,7 +337,7 @@ const Page = () => {
         >
           <p>Copyright © {new Date().getFullYear()}</p>
           <p className="font-normal hidden sm:flex">|</p>
-          <p>Powered By Connect & Team</p>
+          <p>Powered By Shubham Mishra</p>
         </span>
       </footer>
     </div>
