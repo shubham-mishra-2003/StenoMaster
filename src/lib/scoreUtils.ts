@@ -1,5 +1,136 @@
+// scoreUtils.ts
 import { Mistake } from "@/types";
 
+// Interface for character alignment results
+interface CharAlignment {
+  origChar: string;
+  typedChar: string;
+  status: "correct" | "wrong" | "missing" | "extra";
+}
+
+// Interface for Levenshtein distance result
+interface LevenshteinResult {
+  distance: number;
+  alignment: CharAlignment[];
+}
+
+// Calculate Levenshtein distance and character alignment for two strings
+function calculateLevenshteinDistance(
+  original: string,
+  typed: string,
+): LevenshteinResult {
+  const n = original.length;
+  const m = typed.length;
+  const dp: number[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0));
+  const prev: ("match" | "sub" | "del" | "ins")[][] = Array.from(
+    { length: n + 1 },
+    () => Array(m + 1).fill("ins"),
+  );
+
+  // Initialize first row and column
+  for (let i = 0; i <= n; i++) {
+    dp[i][0] = i;
+    prev[i][0] = "del";
+  }
+  for (let j = 0; j <= m; j++) {
+    dp[0][j] = j;
+    prev[0][j] = "ins";
+  }
+
+  // Fill the DP table
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= m; j++) {
+      const isMatch = original[i - 1] === typed[j - 1];
+      const matchOrSubCost = isMatch ? 0 : 1;
+
+      const diag = dp[i - 1][j - 1] + matchOrSubCost;
+      const del = dp[i - 1][j] + 1;
+      const ins = dp[i][j - 1] + 1;
+
+      dp[i][j] = Math.min(diag, del, ins);
+
+      if (dp[i][j] === diag) {
+        prev[i][j] = isMatch ? "match" : "sub";
+      } else if (dp[i][j] === del) {
+        prev[i][j] = "del";
+      } else {
+        prev[i][j] = "ins";
+      }
+    }
+  }
+
+  // Backtrack to build alignment
+  const alignment: CharAlignment[] = [];
+  let i = n;
+  let j = m;
+
+  while (i > 0 || j > 0) {
+    if (i === 0) {
+      alignment.push({
+        origChar: "",
+        typedChar: typed[j - 1],
+        status: "extra",
+      });
+      j--;
+    } else if (j === 0) {
+      alignment.push({
+        origChar: original[i - 1],
+        typedChar: "",
+        status: "missing",
+      });
+      i--;
+    } else {
+      const operation = prev[i][j];
+      if (operation === "match" || operation === "sub") {
+        alignment.push({
+          origChar: original[i - 1],
+          typedChar: typed[j - 1],
+          status: operation === "match" ? "correct" : "wrong",
+        });
+        i--;
+        j--;
+      } else if (operation === "del") {
+        alignment.push({
+          origChar: original[i - 1],
+          typedChar: "",
+          status: "missing",
+        });
+        i--;
+      } else {
+        alignment.push({
+          origChar: "",
+          typedChar: typed[j - 1],
+          status: "extra",
+        });
+        j--;
+      }
+    }
+  }
+
+  return { distance: dp[n][m], alignment: alignment.reverse() };
+}
+
+// Get word boundaries for a given text
+function getWordBoundaries(text: string): Array<{ start: number; end: number; word: string }> {
+  const boundaries: Array<{ start: number; end: number; word: string }> = [];
+  const words = text.split(/(\s+)/);
+  let position = 0;
+
+  for (const word of words) {
+    if (word.trim()) {
+      boundaries.push({
+        start: position,
+        end: position + word.length,
+        word: word.trim(),
+      });
+    }
+    position += word.length;
+  }
+
+  return boundaries;
+}
+
+// Get word-level mistakes using Levenshtein distance
 export function getWordMistakes(correct: string, typed: string): Mistake[] {
   const correctWords = correct.trim().split(/\s+/);
   const typedWords = typed.trim().split(/\s+/);
@@ -9,50 +140,54 @@ export function getWordMistakes(correct: string, typed: string): Mistake[] {
 
   if (n === 0) return mistakes;
   if (m === 0) {
-    const wordsToConsider = Math.min(n, 1);
-    for (let i = 0; i < wordsToConsider; i++) {
+    for (let i = 0; i < Math.min(n, 1); i++) {
       mistakes.push({ expected: correctWords[i], actual: "", position: i });
     }
     return mistakes;
   }
 
-  type Dir = "match" | "sub" | "del" | "ins";
-  const dp: number[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill(-Infinity));
-  const prev: Dir[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill("ins" as Dir));
+  // Dynamic programming for word alignment
+  const dp: number[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill(Infinity));
+  const prev: ("match" | "sub" | "del" | "ins")[][] = Array.from(
+    { length: n + 1 },
+    () => Array(m + 1).fill("ins"),
+  );
 
   dp[0][0] = 0;
   for (let i = 1; i <= n; i++) {
-    dp[i][0] = dp[i - 1][0] - 1;
+    dp[i][0] = i;
     prev[i][0] = "del";
   }
   for (let j = 1; j <= m; j++) {
-    dp[0][j] = dp[0][j - 1] - 0.5;
+    dp[0][j] = j * 0.5;
     prev[0][j] = "ins";
   }
 
   for (let i = 1; i <= n; i++) {
     for (let j = 1; j <= m; j++) {
       const isMatch = correctWords[i - 1] === typedWords[j - 1];
-      const matchScore = isMatch ? 2 : -1;
+      const matchScore = isMatch ? 0 : 1;
+
       const diag = dp[i - 1][j - 1] + matchScore;
-      const del = dp[i - 1][j] - 1;
-      const ins = dp[i][j - 1] - 0.5;
+      const del = dp[i - 1][j] + 1;
+      const ins = dp[i][j - 1] + 0.5;
 
-      dp[i][j] = Math.max(diag, del, ins);
+      dp[i][j] = Math.min(diag, del, ins);
 
-      if (del === dp[i][j]) {
-        prev[i][j] = "del";
-      } else if (diag === dp[i][j]) {
+      if (dp[i][j] === diag) {
         prev[i][j] = isMatch ? "match" : "sub";
+      } else if (dp[i][j] === del) {
+        prev[i][j] = "del";
       } else {
         prev[i][j] = "ins";
       }
     }
   }
 
+  // Backtrack to find word-level mistakes
   let i = n;
   let j = m;
-  const operations: Array<{ type: Dir; correctPos: number; typedPos: number }> = [];
+  const operations: Array<{ type: "match" | "sub" | "del" | "ins"; correctPos: number; typedPos: number }> = [];
 
   while (i > 0 || j > 0) {
     if (j === 0) {
@@ -85,221 +220,87 @@ export function getWordMistakes(correct: string, typed: string): Mistake[] {
 
   operations.reverse();
 
+  // Collect mistakes
   const maxRelevantPosition = Math.min(n, m + operations.filter((op) => op.type === "del").length);
 
   for (const op of operations) {
-    if (op.type === "sub") {
-      if (op.correctPos < maxRelevantPosition) {
-        mistakes.push({
-          expected: correctWords[op.correctPos],
-          actual: typedWords[op.typedPos],
-          position: op.correctPos,
-        });
-      }
-    } else if (op.type === "del") {
-      if (op.correctPos < maxRelevantPosition) {
-        mistakes.push({
-          expected: correctWords[op.correctPos],
-          actual: "",
-          position: op.correctPos,
-        });
-      }
+    if (op.type === "sub" && op.correctPos < maxRelevantPosition) {
+      mistakes.push({
+        expected: correctWords[op.correctPos],
+        actual: typedWords[op.typedPos],
+        position: op.correctPos,
+      });
+    } else if (op.type === "del" && op.correctPos < maxRelevantPosition) {
+      mistakes.push({
+        expected: correctWords[op.correctPos],
+        actual: "",
+        position: op.correctPos,
+      });
     }
   }
 
   return mistakes;
 }
 
-function getWordBoundaries(text: string): Array<{ start: number; end: number; word: string }> {
-  const boundaries = [];
-  const words = text.split(/(\s+)/);
-  let position = 0;
-
-  for (const word of words) {
-    if (word.trim()) {
-      boundaries.push({
-        start: position,
-        end: position + word.length,
-        word: word.trim(),
-      });
-    }
-    position += word.length;
-  }
-
-  return boundaries;
-}
-
-// Character-level alignment for individual words
-function alignWordCharacters(
-  originalWord: string,
-  typedWord: string,
-): Array<{ origChar: string; typedChar: string; status: "correct" | "wrong" | "missing" | "extra" }> {
-  const n = originalWord.length;
-  const m = typedWord.length;
-  const alignment: Array<{
-    origChar: string;
-    typedChar: string;
-    status: "correct" | "wrong" | "missing" | "extra";
-  }> = [];
-
-  if (m === 0) {
-    for (let i = 0; i < n; i++) {
-      alignment.push({ origChar: originalWord[i], typedChar: "", status: "missing" });
-    }
-    return alignment;
-  }
-
-  type Dir = "match" | "sub" | "del" | "ins";
-  const dp: number[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill(-Infinity));
-  const prev: Dir[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill("ins" as Dir));
-
-  dp[0][0] = 0;
-  for (let i = 1; i <= n; i++) {
-    dp[i][0] = dp[i - 1][0] - 1;
-    prev[i][0] = "del";
-  }
-  for (let j = 1; j <= m; j++) {
-    dp[0][j] = dp[0][j - 1] - 1;
-    prev[0][j] = "ins";
-  }
-
-  for (let i = 1; i <= n; i++) {
-    for (let j = 1; j <= m; j++) {
-      const isMatch = originalWord[i - 1] === typedWord[j - 1];
-      const matchScore = isMatch ? 2 : -1;
-      const diag = dp[i - 1][j - 1] + matchScore;
-      const del = dp[i - 1][j] - 1;
-      const ins = dp[i][j - 1] - 1;
-
-      dp[i][j] = Math.max(diag, del, ins);
-
-      if (del === dp[i][j]) {
-        prev[i][j] = "del";
-      } else if (diag === dp[i][j]) {
-        prev[i][j] = isMatch ? "match" : "sub";
-      } else {
-        prev[i][j] = "ins";
-      }
-    }
-  }
-
-  let i = n;
-  let j = m;
-  const operations: Array<{ type: Dir; origPos: number; typedPos: number }> = [];
-
-  while (i > 0 || j > 0) {
-    if (j === 0) {
-      operations.push({ type: "del", origPos: i - 1, typedPos: -1 });
-      i--;
-      continue;
-    }
-    if (i === 0) {
-      operations.push({ type: "ins", origPos: -1, typedPos: j - 1 });
-      j--;
-      continue;
-    }
-
-    const p = prev[i][j];
-    operations.push({
-      type: p,
-      origPos: p === "ins" ? -1 : i - 1,
-      typedPos: p === "del" ? -1 : j - 1,
-    });
-
-    if (p === "match" || p === "sub") {
-      i--;
-      j--;
-    } else if (p === "del") {
-      i--;
-    } else {
-      j--;
-    }
-  }
-
-  operations.reverse();
-
-  for (const op of operations) {
-    if (op.type === "match") {
-      alignment.push({
-        origChar: originalWord[op.origPos],
-        typedChar: typedWord[op.typedPos],
-        status: "correct",
-      });
-    } else if (op.type === "sub") {
-      alignment.push({
-        origChar: originalWord[op.origPos],
-        typedChar: typedWord[op.typedPos],
-        status: "wrong",
-      });
-    } else if (op.type === "del") {
-      alignment.push({
-        origChar: originalWord[op.origPos],
-        typedChar: "",
-        status: "missing",
-      });
-    }
-  }
-
-  return alignment;
-}
-
+// Get character-level status array with word alignment
 export function getStatusArray(
   original: string,
   typed: string,
-): ("correct" | "wrong" | "pending")[] {
+): ("correct" | "wrong" | "pending" | "extra")[] {
   const n = original.length;
   const m = typed.length;
+  const statusArray: ("correct" | "wrong" | "pending" | "extra")[] = new Array(n).fill("pending");
 
   if (n === 0) return [];
-  if (m === 0) return new Array(n).fill("pending");
-
-  const statusArray: ("correct" | "wrong" | "pending")[] = new Array(n).fill("pending");
+  if (m === 0) return statusArray;
 
   const originalWords = getWordBoundaries(original);
   const typedWords = getWordBoundaries(typed);
-
   const correctWordList = original.trim().split(/\s+/);
   const typedWordList = typed.trim().split(/\s+/);
 
-  type Dir = "match" | "sub" | "del" | "ins";
+  // Word-level alignment
   const dp: number[][] = Array.from({ length: correctWordList.length + 1 }, () =>
-    Array(typedWordList.length + 1).fill(-Infinity),
+    Array(typedWordList.length + 1).fill(Infinity),
   );
-  const prev: Dir[][] = Array.from({ length: correctWordList.length + 1 }, () =>
-    Array(typedWordList.length + 1).fill("ins" as Dir),
+  const prev: ("match" | "sub" | "del" | "ins")[][] = Array.from(
+    { length: correctWordList.length + 1 },
+    () => Array(typedWordList.length + 1).fill("ins"),
   );
 
   dp[0][0] = 0;
   for (let i = 1; i <= correctWordList.length; i++) {
-    dp[i][0] = dp[i - 1][0] - 1;
+    dp[i][0] = i;
     prev[i][0] = "del";
   }
   for (let j = 1; j <= typedWordList.length; j++) {
-    dp[0][j] = dp[0][j - 1] - 0.5;
+    dp[0][j] = j * 0.5;
     prev[0][j] = "ins";
   }
 
   for (let i = 1; i <= correctWordList.length; i++) {
     for (let j = 1; j <= typedWordList.length; j++) {
       const isMatch = correctWordList[i - 1] === typedWordList[j - 1];
-      const matchScore = isMatch ? 2 : -1;
+      const matchScore = isMatch ? 0 : 1;
+
       const diag = dp[i - 1][j - 1] + matchScore;
-      const del = dp[i - 1][j] - 1;
-      const ins = dp[i][j - 1] - 0.5;
+      const del = dp[i - 1][j] + 1;
+      const ins = dp[i][j - 1] + 0.5;
 
-      dp[i][j] = Math.max(diag, del, ins);
+      dp[i][j] = Math.min(diag, del, ins);
 
-      if (del === dp[i][j]) {
-        prev[i][j] = "del";
-      } else if (diag === dp[i][j]) {
+      if (dp[i][j] === diag) {
         prev[i][j] = isMatch ? "match" : "sub";
+      } else if (dp[i][j] === del) {
+        prev[i][j] = "del";
       } else {
         prev[i][j] = "ins";
       }
     }
   }
 
-  const wordAlignment: Array<{ originalIndex: number; typedIndex: number; type: Dir }> = [];
+  // Backtrack for word alignment
+  const wordAlignment: Array<{ originalIndex: number; typedIndex: number; type: "match" | "sub" | "del" | "ins" }> = [];
   let i = correctWordList.length;
   let j = typedWordList.length;
 
@@ -341,11 +342,7 @@ export function getStatusArray(
       const originalWord = originalWords[alignment.originalIndex];
 
       if (alignment.type === "match") {
-        for (
-          let charIdx = originalWord.start;
-          charIdx < originalWord.end && charIdx < n;
-          charIdx++
-        ) {
+        for (let charIdx = originalWord.start; charIdx < originalWord.end && charIdx < n; charIdx++) {
           statusArray[charIdx] = "correct";
         }
         if (alignment.typedIndex >= 0) {
@@ -357,7 +354,7 @@ export function getStatusArray(
           const originalWordText = correctWordList[alignment.originalIndex];
           const typedWordText = typedWordList[alignment.typedIndex];
 
-          const charAlignment = alignWordCharacters(originalWordText, typedWordText);
+          const { alignment: charAlignment } = calculateLevenshteinDistance(originalWordText, typedWordText);
 
           let charOffset = 0;
           for (const charAlign of charAlignment) {
@@ -369,35 +366,25 @@ export function getStatusArray(
             } else if (charAlign.status === "wrong" || charAlign.status === "missing") {
               statusArray[origCharIdx] = "wrong";
             }
-            charOffset++;
+            // Note: "extra" characters are not mapped to original text positions
+            if (charAlign.status !== "extra") {
+              charOffset++;
+            }
           }
 
           currentTypedLength = Math.max(currentTypedLength, typedWord.end);
         } else {
-          for (
-            let charIdx = originalWord.start;
-            charIdx < originalWord.end && charIdx < n;
-            charIdx++
-          ) {
+          for (let charIdx = originalWord.start; charIdx < originalWord.end && charIdx < n; charIdx++) {
             statusArray[charIdx] = "wrong";
           }
         }
       } else if (alignment.type === "del") {
-        // ✅ FIXED: mark wrong only if user has typed past this word’s boundary
         if (currentTypedLength >= originalWord.end) {
-          for (
-            let charIdx = originalWord.start;
-            charIdx < originalWord.end && charIdx < n;
-            charIdx++
-          ) {
+          for (let charIdx = originalWord.start; charIdx < originalWord.end && charIdx < n; charIdx++) {
             statusArray[charIdx] = "wrong";
           }
         } else {
-          for (
-            let charIdx = originalWord.start;
-            charIdx < originalWord.end && charIdx < n;
-            charIdx++
-          ) {
+          for (let charIdx = originalWord.start; charIdx < originalWord.end && charIdx < n; charIdx++) {
             statusArray[charIdx] = "pending";
           }
         }
@@ -407,16 +394,10 @@ export function getStatusArray(
     }
   }
 
-  const minLen = Math.min(n, m);
-  for (let charIdx = 0; charIdx < minLen; charIdx++) {
-    if (statusArray[charIdx] === "pending") {
-      statusArray[charIdx] = original[charIdx] === typed[charIdx] ? "correct" : "wrong";
-    }
-  }
-
   return statusArray;
 }
 
+// Calculate word-level accuracy
 export function calculateAccuracyWord(typed: string, correct: string): number {
   if (!typed.trim()) return 0;
 
@@ -434,6 +415,7 @@ export function calculateAccuracyWord(typed: string, correct: string): number {
   return Math.max(0, Math.round((correctCount / wordsConsidered) * 100));
 }
 
+// Calculate character-level accuracy
 export function calculateAccuracyChar(correct: string, typed: string): number {
   if (!typed.trim()) return 0;
 
@@ -446,6 +428,7 @@ export function calculateAccuracyChar(correct: string, typed: string): number {
   return Math.round((correctChars / processedChars.length) * 100);
 }
 
+// Calculate progress
 export function calculateProgress(typed: string, correct: string): number {
   if (!correct.length) return 0;
   if (!typed.trim()) return 0;
@@ -460,6 +443,7 @@ export function calculateProgress(typed: string, correct: string): number {
   return Math.min(100, Math.round(combinedProgress));
 }
 
+// Calculate gross WPM
 export function calculateWPM(typedText: string, timeElapsed: number): number {
   if (timeElapsed <= 0 || !typedText.trim()) return 0;
 
@@ -470,6 +454,7 @@ export function calculateWPM(typedText: string, timeElapsed: number): number {
   return Math.round(words / minutes);
 }
 
+// Calculate net WPM
 export function calculateNetWPM(typedText: string, correctText: string, timeElapsed: number): number {
   if (timeElapsed <= 0 || !typedText.trim()) return 0;
 

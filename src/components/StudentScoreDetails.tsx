@@ -3,6 +3,7 @@ import React from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { useTheme } from "@/hooks/ThemeProvider";
 import { sampleTexts } from "@/app/dashboard/student/test/sample-texts";
+import { getWordMistakes } from "@/lib/scoreUtils";
 
 interface StudentScoreDetailsProps {
   assignments: Assignment[];
@@ -14,14 +15,15 @@ interface StudentScoreDetailsProps {
 const WordDisplay = ({
   expected,
   typed,
-  mistake,
+  type,
 }: {
-  expected: string;
+  expected?: string;
   typed?: string;
-  mistake?: { expected: string };
+  type: "match" | "sub" | "del" | "ins";
 }) => {
   const { colorScheme } = useTheme();
-  if (!typed) {
+
+  if (type === "del") {
     return (
       <span
         className={`${
@@ -32,7 +34,20 @@ const WordDisplay = ({
       </span>
     );
   }
-  if (mistake) {
+
+  if (type === "ins") {
+    return (
+      <span
+        className={`${
+          colorScheme === "dark" ? "text-yellow-400" : "text-yellow-600"
+        } italic`}
+      >
+        {typed}
+      </span>
+    );
+  }
+
+  if (type === "sub") {
     return (
       <div className="relative inline-block">
         <span
@@ -40,7 +55,7 @@ const WordDisplay = ({
             colorScheme === "dark" ? "text-green-400" : "text-green-600"
           }`}
         >
-          {mistake.expected}
+          {expected}
         </span>
         <span
           className={`line-through ${
@@ -52,6 +67,8 @@ const WordDisplay = ({
       </div>
     );
   }
+
+  // type === "match"
   return (
     <span
       className={colorScheme === "dark" ? "text-green-400" : "text-green-600"}
@@ -87,9 +104,91 @@ const StudentScoreDetails = ({
     assignmentTitle = assignment ? assignment.title : "Unknown Assignment";
   }
 
+  // Get word alignment using getWordMistakes
   const correctWords = correctText.trim().split(/\s+/);
   const typedWords = score.typedText.trim().split(/\s+/);
-  const mistakeMap = new Map(score.mistakes.map((m) => [m.position, m]));
+  const mistakes = getWordMistakes(correctText, score.typedText);
+
+  // Reconstruct word alignment
+  const dp: number[][] = Array.from(
+    { length: correctWords.length + 1 },
+    () => Array(typedWords.length + 1).fill(Infinity)
+  );
+  const prev: ("match" | "sub" | "del" | "ins")[][] = Array.from(
+    { length: correctWords.length + 1 },
+    () => Array(typedWords.length + 1).fill("ins")
+  );
+
+  dp[0][0] = 0;
+  for (let i = 1; i <= correctWords.length; i++) {
+    dp[i][0] = i;
+    prev[i][0] = "del";
+  }
+  for (let j = 1; j <= typedWords.length; j++) {
+    dp[0][j] = j * 0.5;
+    prev[0][j] = "ins";
+  }
+
+  for (let i = 1; i <= correctWords.length; i++) {
+    for (let j = 1; j <= typedWords.length; j++) {
+      const isMatch = correctWords[i - 1] === typedWords[j - 1];
+      const matchScore = isMatch ? 0 : 1;
+
+      const diag = dp[i - 1][j - 1] + matchScore;
+      const del = dp[i - 1][j] + 1;
+      const ins = dp[i][j - 1] + 0.5;
+
+      dp[i][j] = Math.min(diag, del, ins);
+
+      if (dp[i][j] === diag) {
+        prev[i][j] = isMatch ? "match" : "sub";
+      } else if (dp[i][j] === del) {
+        prev[i][j] = "del";
+      } else {
+        prev[i][j] = "ins";
+      }
+    }
+  }
+
+  // Backtrack to get full alignment
+  const wordAlignment: Array<{
+    type: "match" | "sub" | "del" | "ins";
+    correctPos: number;
+    typedPos: number;
+  }> = [];
+  let i = correctWords.length;
+  let j = typedWords.length;
+
+  while (i > 0 || j > 0) {
+    if (j === 0) {
+      wordAlignment.push({ type: "del", correctPos: i - 1, typedPos: -1 });
+      i--;
+      continue;
+    }
+    if (i === 0) {
+      wordAlignment.push({ type: "ins", correctPos: -1, typedPos: j - 1 });
+      j--;
+      continue;
+    }
+
+    const p = prev[i][j];
+    wordAlignment.push({
+      type: p,
+      correctPos: p === "ins" ? -1 : i - 1,
+      typedPos: p === "del" ? -1 : j - 1,
+    });
+
+    if (p === "match" || p === "sub") {
+      i--;
+      j--;
+    } else if (p === "del") {
+      i--;
+    } else {
+      j--;
+    }
+  }
+
+  wordAlignment.reverse();
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
@@ -110,12 +209,18 @@ const StudentScoreDetails = ({
           </div>
         </DialogHeader>
         <div className="flex gap-2 flex-wrap font-bold h-full overflow-auto italic pt-6">
-          {correctWords.map((word, i) => (
+          {wordAlignment.map((alignment, index) => (
             <WordDisplay
-              key={i}
-              expected={word}
-              typed={typedWords[i]}
-              mistake={mistakeMap.get(i)}
+              key={index}
+              expected={
+                alignment.correctPos >= 0
+                  ? correctWords[alignment.correctPos]
+                  : undefined
+              }
+              typed={
+                alignment.typedPos >= 0 ? typedWords[alignment.typedPos] : undefined
+              }
+              type={alignment.type}
             />
           ))}
         </div>
