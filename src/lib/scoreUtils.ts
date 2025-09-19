@@ -33,7 +33,7 @@ export function getWordMistakes(correct: string, typed: string): Mistake[] {
   for (let i = 1; i <= n; i++) {
     for (let j = 1; j <= m; j++) {
       const isMatch = correctWords[i - 1] === typedWords[j - 1];
-      const matchScore = isMatch ? 2 : -1;
+      const matchScore = isMatch ? 2 : -2;
       const diag = dp[i - 1][j - 1] + matchScore;
       const del = dp[i - 1][j] - 1;
       const ins = dp[i][j - 1] - 0.5;
@@ -111,38 +111,36 @@ export function getWordMistakes(correct: string, typed: string): Mistake[] {
 }
 
 function getWordBoundaries(text: string): Array<{start: number, end: number, word: string}> {
-  const boundaries = [];
-  const words = text.split(/(\s+)/);
+  const boundaries: Array<{start: number, end: number, word: string}> = [];
   let position = 0;
-
-  for (const word of words) {
-    if (word.trim()) {
+  const parts = text.split(/(\s+)/);
+  for (const part of parts) {
+    if (part.length > 0) {
       boundaries.push({
         start: position,
-        end: position + word.length,
-        word: word.trim()
+        end: position + part.length,
+        word: part
       });
     }
-    position += word.length;
+    position += part.length;
   }
-
   return boundaries;
 }
 
-// Character-level alignment for individual words
-function alignWordCharacters(originalWord: string, typedWord: string): Array<{origChar: string, typedChar: string, status: "correct" | "wrong" | "missing" | "extra"}> {
-  const n = originalWord.length;
-  const m = typedWord.length;
+// Character-level alignment for individual tokens (words or spaces)
+function alignWordCharacters(originalToken: string, typedToken: string): Array<{origChar: string, typedChar: string, status: "correct" | "wrong" | "missing" | "extra"}> {
+  const n = originalToken.length;
+  const m = typedToken.length;
   const alignment: Array<{origChar: string, typedChar: string, status: "correct" | "wrong" | "missing" | "extra"}> = [];
   
   if (m === 0) {
     for (let i = 0; i < n; i++) {
-      alignment.push({origChar: originalWord[i], typedChar: "", status: "missing"});
+      alignment.push({origChar: originalToken[i], typedChar: "", status: "missing"});
     }
     return alignment;
   }
 
-  // Use dynamic programming for character alignment within word
+  // Use dynamic programming for character alignment within token
   type Dir = "match" | "sub" | "del" | "ins";
   const dp: number[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill(-Infinity));
   const prev: Dir[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill("ins" as Dir));
@@ -159,7 +157,7 @@ function alignWordCharacters(originalWord: string, typedWord: string): Array<{or
 
   for (let i = 1; i <= n; i++) {
     for (let j = 1; j <= m; j++) {
-      const isMatch = originalWord[i - 1] === typedWord[j - 1];
+      const isMatch = originalToken[i - 1] === typedToken[j - 1];
       const matchScore = isMatch ? 2 : -1;
       const diag = dp[i - 1][j - 1] + matchScore;
       const del = dp[i - 1][j] - 1;
@@ -216,19 +214,19 @@ function alignWordCharacters(originalWord: string, typedWord: string): Array<{or
   for (const op of operations) {
     if (op.type === "match") {
       alignment.push({
-        origChar: originalWord[op.origPos],
-        typedChar: typedWord[op.typedPos],
+        origChar: originalToken[op.origPos],
+        typedChar: typedToken[op.typedPos],
         status: "correct"
       });
     } else if (op.type === "sub") {
       alignment.push({
-        origChar: originalWord[op.origPos],
-        typedChar: typedWord[op.typedPos],
+        origChar: originalToken[op.origPos],
+        typedChar: typedToken[op.typedPos],
         status: "wrong"
       });
     } else if (op.type === "del") {
       alignment.push({
-        origChar: originalWord[op.origPos],
+        origChar: originalToken[op.origPos],
         typedChar: "",
         status: "missing"
       });
@@ -251,35 +249,37 @@ export function getStatusArray(
 
   const statusArray: ("correct" | "wrong" | "pending")[] = new Array(n).fill("pending");
   
-  // Get word boundaries
-  const originalWords = getWordBoundaries(original);
-  const typedWords = getWordBoundaries(typed);
+  // Get token boundaries including spaces
+  const originalTokens = getWordBoundaries(original);
+  const typedTokens = getWordBoundaries(typed);
   
-  // Get word-level alignment
-  const correctWordList = original.trim().split(/\s+/);
-  const typedWordList = typed.trim().split(/\s+/);
+  // Token lists for alignment
+  const correctTokenList = originalTokens.map(b => b.word);
+  const typedTokenList = typedTokens.map(b => b.word);
   
-  // Word alignment using DP
+  // Word/token alignment using DP
   type Dir = "match" | "sub" | "del" | "ins";
-  const dp: number[][] = Array.from({ length: correctWordList.length + 1 }, () => 
-    Array(typedWordList.length + 1).fill(-Infinity));
-  const prev: Dir[][] = Array.from({ length: correctWordList.length + 1 }, () => 
-    Array(typedWordList.length + 1).fill("ins" as Dir));
+  const numOrigTokens = correctTokenList.length;
+  const numTypedTokens = typedTokenList.length;
+  const dp: number[][] = Array.from({ length: numOrigTokens + 1 }, () => 
+    Array(numTypedTokens + 1).fill(-Infinity));
+  const prev: Dir[][] = Array.from({ length: numOrigTokens + 1 }, () => 
+    Array(numTypedTokens + 1).fill("ins" as Dir));
 
   dp[0][0] = 0;
-  for (let i = 1; i <= correctWordList.length; i++) {
+  for (let i = 1; i <= numOrigTokens; i++) {
     dp[i][0] = dp[i-1][0] - 1;
     prev[i][0] = "del";
   }
-  for (let j = 1; j <= typedWordList.length; j++) {
+  for (let j = 1; j <= numTypedTokens; j++) {
     dp[0][j] = dp[0][j-1] - 0.5;
     prev[0][j] = "ins";
   }
 
-  for (let i = 1; i <= correctWordList.length; i++) {
-    for (let j = 1; j <= typedWordList.length; j++) {
-      const isMatch = correctWordList[i - 1] === typedWordList[j - 1];
-      const matchScore = isMatch ? 2 : -1;
+  for (let i = 1; i <= numOrigTokens; i++) {
+    for (let j = 1; j <= numTypedTokens; j++) {
+      const isMatch = correctTokenList[i - 1] === typedTokenList[j - 1];
+      const matchScore = isMatch ? 2 : -2;
       const diag = dp[i - 1][j - 1] + matchScore;
       const del = dp[i - 1][j] - 1;
       const ins = dp[i][j - 1] - 0.5;
@@ -296,10 +296,10 @@ export function getStatusArray(
     }
   }
 
-  // Backtrack word alignment
+  // Backtrack token alignment
   const wordAlignment: Array<{originalIndex: number, typedIndex: number, type: Dir}> = [];
-  let i = correctWordList.length;
-  let j = typedWordList.length;
+  let i = numOrigTokens;
+  let j = numTypedTokens;
 
   while (i > 0 || j > 0) {
     if (j === 0) {
@@ -332,34 +332,37 @@ export function getStatusArray(
 
   wordAlignment.reverse();
 
-  // Apply word alignment with character-level precision
-  let currentTypedLength = 0;
-  
+  // Compute max aligned original token index
+  let maxAlignedIndex = -1;
   for (const alignment of wordAlignment) {
-    if (alignment.originalIndex >= 0 && alignment.originalIndex < originalWords.length) {
-      const originalWord = originalWords[alignment.originalIndex];
+    if (alignment.type === "match" || alignment.type === "sub") {
+      maxAlignedIndex = Math.max(maxAlignedIndex, alignment.originalIndex);
+    }
+  }
+
+  // Apply token alignment with character-level precision
+  for (const alignment of wordAlignment) {
+    if (alignment.originalIndex >= 0 && alignment.originalIndex < originalTokens.length) {
+      const originalToken = originalTokens[alignment.originalIndex];
       
       if (alignment.type === "match") {
-        // Perfect word match - mark all characters as correct
-        for (let charIdx = originalWord.start; charIdx < originalWord.end && charIdx < n; charIdx++) {
+        // Exact token match - mark all characters as correct
+        for (let charIdx = originalToken.start; charIdx < originalToken.end && charIdx < n; charIdx++) {
           statusArray[charIdx] = "correct";
         }
-        if (alignment.typedIndex >= 0) {
-          currentTypedLength = Math.max(currentTypedLength, typedWords[alignment.typedIndex].end);
-        }
       } else if (alignment.type === "sub") {
-        // Word substitution - use character-level alignment
-        if (alignment.typedIndex >= 0 && alignment.typedIndex < typedWords.length) {
-          const typedWord = typedWords[alignment.typedIndex];
-          const originalWordText = correctWordList[alignment.originalIndex];
-          const typedWordText = typedWordList[alignment.typedIndex];
+        // Token substitution - use character-level alignment
+        if (alignment.typedIndex >= 0 && alignment.typedIndex < typedTokens.length) {
+          const typedToken = typedTokens[alignment.typedIndex];
+          const originalTokenText = correctTokenList[alignment.originalIndex];
+          const typedTokenText = typedTokenList[alignment.typedIndex];
           
-          const charAlignment = alignWordCharacters(originalWordText, typedWordText);
+          const charAlignment = alignWordCharacters(originalTokenText, typedTokenText);
           
           let charOffset = 0;
           for (const charAlign of charAlignment) {
-            const origCharIdx = originalWord.start + charOffset;
-            if (origCharIdx >= originalWord.end || origCharIdx >= n) break;
+            const origCharIdx = originalToken.start + charOffset;
+            if (origCharIdx >= originalToken.end || origCharIdx >= n) break;
             
             if (charAlign.status === "correct") {
               statusArray[origCharIdx] = "correct";
@@ -368,34 +371,23 @@ export function getStatusArray(
             }
             charOffset++;
           }
-          
-          currentTypedLength = Math.max(currentTypedLength, typedWord.end);
         } else {
-          // No corresponding typed word
-          for (let charIdx = originalWord.start; charIdx < originalWord.end && charIdx < n; charIdx++) {
+          // No corresponding typed token
+          for (let charIdx = originalToken.start; charIdx < originalToken.end && charIdx < n; charIdx++) {
             statusArray[charIdx] = "wrong";
           }
         }
       } else if (alignment.type === "del") {
-        // Word was skipped - mark as wrong only if we've typed past this point
-        if (currentTypedLength > originalWord.start) {
-          for (let charIdx = originalWord.start; charIdx < originalWord.end && charIdx < n; charIdx++) {
+        // Token deletion - mark as wrong only if within aligned portion
+        if (alignment.originalIndex <= maxAlignedIndex) {
+          for (let charIdx = originalToken.start; charIdx < originalToken.end && charIdx < n; charIdx++) {
             statusArray[charIdx] = "wrong";
           }
         }
+        // Else leave as pending
       }
-    } else if (alignment.type === "ins" && alignment.typedIndex >= 0) {
-      // Extra typed word - just advance position
-      currentTypedLength = Math.max(currentTypedLength, typedWords[alignment.typedIndex].end);
     }
-  }
-
-  // Handle spaces and other characters between words
-  const minLen = Math.min(n, m);
-  for (let charIdx = 0; charIdx < minLen; charIdx++) {
-    if (statusArray[charIdx] === "pending") {
-      statusArray[charIdx] = original[charIdx] === typed[charIdx] ? "correct" : "wrong";
-    }
+    // Insertions advance nothing for original
   }
 
   return statusArray;
