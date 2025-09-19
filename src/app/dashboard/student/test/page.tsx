@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -29,15 +29,9 @@ import {
 } from "@/lib/scoreUtils";
 
 const TypingTestContent = () => {
-  // const [currentText, setCurrentText] = useState(
-  //   () => sampleTexts[Math.floor(Math.random() * sampleTexts.length)]
-  // );
-  const [currentTextIndex, setCurrentTextIndex] = useState(0);
-  const [currentText, setCurrentText] = useState(() => {
-    const randomIndex = Math.floor(Math.random() * sampleTexts.length);
-    setCurrentTextIndex(randomIndex);
-    return sampleTexts[randomIndex];
-  });
+  const randomIndex = useMemo(() => Math.floor(Math.random() * sampleTexts.length), []);
+  const [currentTextIndex, setCurrentTextIndex] = useState(randomIndex);
+  const [currentText, setCurrentText] = useState(sampleTexts[randomIndex]);
   const [typedText, setTypedText] = useState("");
   const [startTime, setStartTime] = useState<Date | null>(null);
   const [isStarted, setIsStarted] = useState(false);
@@ -49,8 +43,28 @@ const TypingTestContent = () => {
   const { colorScheme } = useTheme();
   const { scores, submitScore, fetchScores } = useScore();
   const router = useRouter();
+  const mobile = useIsMobile();
 
-  if (!user) return;
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (isStarted && startTime && !isCompleted) {
+      interval = setInterval(() => {
+        setTimeElapsed(Math.floor((Date.now() - startTime.getTime()) / 1000));
+      }, 1000);
+    }
+    return () => clearInterval(interval);
+  }, [isStarted, startTime, isCompleted]);
+
+  if (!user) return null;
+
+  const calculateWPM = () => {
+    if (timeElapsed <= 0) return 0;
+    const words = typedText.trim().split(/\s+/).length;
+    const minutes = timeElapsed / 60;
+    return Math.round(words / minutes);
+  };
+
+  const currentWPM = calculateWPM();
 
   const handleStart = () => {
     if (!user?.userId) return;
@@ -102,23 +116,15 @@ const TypingTestContent = () => {
     }
   };
 
-  const calculateWPM = () => {
-    if (timeElapsed <= 0) return 0;
-    const words = typedText.trim().split(/\s+/).length;
-    const minutes = timeElapsed / 60;
-    return Math.round(words / minutes);
-  };
-
   const handleReset = () => {
     setTypedText("");
     setIsStarted(false);
     setIsCompleted(false);
     setStartTime(null);
     setTimeElapsed(0);
-    // setCurrentText(sampleTexts[Math.floor(Math.random() * sampleTexts.length)]);
-    const randomIndex = Math.floor(Math.random() * sampleTexts.length);
-    setCurrentTextIndex(randomIndex);
-    setCurrentText(sampleTexts[randomIndex]);
+    const newIndex = Math.floor(Math.random() * sampleTexts.length);
+    setCurrentTextIndex(newIndex);
+    setCurrentText(sampleTexts[newIndex]);
   };
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -159,17 +165,6 @@ const TypingTestContent = () => {
 
   const progress = calculateProgress(typedText, currentText);
 
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (isStarted && startTime && !isCompleted) {
-      interval = setInterval(() => {
-        setTimeElapsed(Math.floor((Date.now() - startTime.getTime()) / 1000));
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [isStarted, startTime, isCompleted]);
-
-  const mobile = useIsMobile();
   if (mobile) {
     return (
       <Card>
@@ -275,7 +270,7 @@ const TypingTestContent = () => {
                     colorScheme === "dark" ? "text-dark" : "text-light"
                   }`}
                 >
-                  {/* {currentWPM} */}
+                  {currentWPM}
                 </p>
               </div>
             </div>
