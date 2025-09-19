@@ -26,7 +26,7 @@ import {
   calculateProgress,
   getStatusArray,
   getWordMistakes,
-} from "@/lib/scoreUtils";
+} from "@/lib/testUtils";
 
 const TypingTestContent = () => {
   const randomIndex = useMemo(() => Math.floor(Math.random() * sampleTexts.length), []);
